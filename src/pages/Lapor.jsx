@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ShieldCheck, ArrowLeft } from "lucide-react";
+import { useLaporan } from "../context/laporanContext";
 
 const inputClass =
   "w-full rounded-[14px] border border-line bg-white px-4 py-3.5 text-base outline-none transition focus:border-brand focus:ring-2 focus:ring-brand-soft";
@@ -11,7 +12,7 @@ const waktu = ["Hari ini", "Kemarin", "2-3 hari lalu", "Seminggu terakhir"];
 export default function Lapor() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-
+  const { tambah } = useLaporan();
   const [jenis, setJenis] = useState(params.get("jenis") === "temuan" ? "temuan" : "hilang");
   const [form, setForm] = useState({
     kategori: kategori[0],
@@ -33,7 +34,7 @@ export default function Lapor() {
     if (/\d{8,}/.test(form.ciri.replace(/[\s-]/g, "")))
       return setError("Jangan menulis nomor telepon di kolom ciri.");
     setError("");
-    console.log({ jenis, ...form });
+    tambah({ jenis, nama: form.nama, lokasi: form.lokasi, waktu: form.waktu });
     navigate("/beranda");
   };
 

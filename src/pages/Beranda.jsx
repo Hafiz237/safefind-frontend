@@ -1,23 +1,21 @@
 import { Link } from "react-router-dom";
 import { ShieldCheck, Search, PackageCheck, LogOut } from "lucide-react";
-
-const laporan = [
-  { id: 1, jenis: "Kehilangan", nama: "Dompet hitam", info: "Gedung Fakultas · Hari ini", status: "Kecocokan tervalidasi", tone: "green" },
-  { id: 2, jenis: "Temuan", nama: "Kunci motor", info: "Area parkir · Kemarin", status: "Mencari pemilik", tone: "amber" },
-  { id: 3, jenis: "Kehilangan", nama: "Ponsel", info: "Perpustakaan · 3 hari lalu", status: "Mencari temuan", tone: "amber" },
-];
+import { useLaporan } from "../context/laporanContext";
 
 const tone = {
   green: "bg-brand-soft text-brand",
   amber: "bg-[#fdebd3] text-[#7a4a05]",
 };
 
+const jenisLabel = { hilang: "Kehilangan", temuan: "Temuan" };
 const jenisTone = {
-  Kehilangan: "bg-[#e4ebf7] text-[#1f3a6e]",
-  Temuan: "bg-brand-soft text-brand",
+  hilang: "bg-[#e4ebf7] text-[#1f3a6e]",
+  temuan: "bg-brand-soft text-brand",
 };
 
 export default function Beranda() {
+  const { laporan } = useLaporan();
+
   return (
     <>
       <header className="border-b border-line">
@@ -60,22 +58,37 @@ export default function Beranda() {
         </div>
 
         <h2 className="mb-4 mt-12 text-2xl font-extrabold tracking-tight">Laporan saya</h2>
-        <div className="flex flex-col gap-3">
-          {laporan.map((l) => (
-            <div key={l.id} className="flex flex-col gap-2 rounded-2xl border border-line bg-white p-5">
-              <div className="flex items-center justify-between">
-                <span className={`rounded-full px-3 py-1 text-[13px] font-semibold ${jenisTone[l.jenis]}`}>
-                  {l.jenis}
-                </span>
-                <span className={`rounded-full px-3 py-1 text-[13px] font-semibold ${tone[l.tone]}`}>
-                  {l.status}
-                </span>
+
+        {laporan.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-line bg-white p-8 text-center text-muted">
+            Belum ada laporan. Mulai dengan memilih salah satu kartu di atas.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {laporan.map((l) => (
+              <div key={l.id} className="flex flex-col gap-2 rounded-2xl border border-line bg-white p-5">
+                <div className="flex items-center justify-between">
+                  <span className={`rounded-full px-3 py-1 text-[13px] font-semibold ${jenisTone[l.jenis]}`}>
+                    {jenisLabel[l.jenis]}
+                  </span>
+                  <span className={`rounded-full px-3 py-1 text-[13px] font-semibold ${tone[l.tone]}`}>
+                    {l.status}
+                  </span>
+                </div>
+                <h3 className="text-lg font-bold">{l.nama}</h3>
+                <p className="text-sm text-muted">{l.info}</p>
+                    {l.tone === "green" && (
+                <Link
+                to="/obrolan"
+                className="mt-1 self-start rounded-[10px] bg-brand px-4 py-2 text-sm font-bold text-white hover:opacity-90"
+                >
+                    Buka Obrolan
+                </Link>
+                )}
               </div>
-              <h3 className="text-lg font-bold">{l.nama}</h3>
-              <p className="text-sm text-muted">{l.info}</p>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </main>
     </>
   );

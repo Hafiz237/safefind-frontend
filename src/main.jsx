@@ -6,9 +6,12 @@ import Dashboard from "./pages/Dashboard";
 import Masuk from "./pages/Masuk";
 import Beranda from "./pages/Beranda";
 import Lapor from "./pages/Lapor";
+import Obrolan from "./pages/Obrolan";
+import LaporanProvider from "./context/LaporanProvider";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
+    <LaporanProvider>
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<Dashboard />} />
@@ -16,7 +19,9 @@ ReactDOM.createRoot(document.getElementById("root")).render(
         <Route path="/daftar" element={<Masuk key="daftar" mode="daftar" />} />
         <Route path="/beranda" element={<Beranda />} />
         <Route path="/lapor" element={<Lapor />} />
+        <Route path="/obrolan" element={<Obrolan />} />
       </Routes>
     </BrowserRouter>
+    </LaporanProvider>
   </React.StrictMode>
 );

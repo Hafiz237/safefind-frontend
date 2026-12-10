@@ -63,10 +63,10 @@ export default function Masuk({ mode }) {
                 type="email"
                 value={form.email}
                 onChange={update("email")}
-                placeholder="nama@mhs.kampus.ac.id"
+                placeholder="nama@gmail.com"
                 className={inputClass}
               />
-              {isDaftar && <p className="text-sm text-muted">Gunakan email kampus untuk verifikasi.</p>}
+              {isDaftar && <p className="text-sm text-muted">Gunakan email untuk verifikasi.</p>}
             </div>
 
             <div className="flex flex-col gap-2">

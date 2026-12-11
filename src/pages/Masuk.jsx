@@ -21,6 +21,8 @@ export default function Masuk({ mode }) {
     if (form.password.length < 6) return setError("Kata sandi minimal 6 karakter.");
     setError("");
     navigate("/beranda");
+  const emailAdmin = "admin@safefind.com";
+  navigate(!isDaftar && form.email.trim().toLowerCase() === emailAdmin ? "/admin" : "/beranda");
   };
 
   return (

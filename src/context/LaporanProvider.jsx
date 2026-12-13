@@ -1,40 +1,120 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LaporanContext } from "./laporanContext";
+import { supabase } from "../lib/supabase";
 
-const KEY = "safefind-laporan";
+function mapLaporan(row) {
+  const status = row.status === "cocok" || row.status === "selesai"
+    ? "Kecocokan tervalidasi"
+    : row.status === "ditutup"
+      ? "Ditutup"
+      : row.jenis === "hilang"
+        ? "Mencari temuan yang cocok"
+        : "Mencari pemilik yang cocok";
 
-const contoh = [
-  { id: 1, jenis: "hilang", nama: "Dompet hitam", info: "Gedung Fakultas · Hari ini", status: "Kecocokan tervalidasi", tone: "green" },
-  { id: 2, jenis: "temuan", nama: "Kunci motor", info: "Area parkir · Kemarin", status: "Mencari pemilik", tone: "amber" },
-];
-
-function muat() {
-  try {
-    const data = JSON.parse(localStorage.getItem(KEY));
-    return Array.isArray(data) ? data : contoh;
-  } catch {
-    return contoh;
-  }
+  return {
+    id: row.id,
+    jenis: row.jenis,
+    nama: row.nama_barang,
+    info: `${row.lokasi} · ${row.waktu_kejadian}`,
+    status,
+    tone: row.status === "cocok" || row.status === "selesai" ? "green" : "amber",
+  };
 }
 
 export default function LaporanProvider({ children }) {
-  const [laporan, setLaporan] = useState(muat);
+  const [laporan, setLaporan] = useState([]);
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const currentUserId = useRef(null);
+  const userId = user?.id;
 
   useEffect(() => {
-    localStorage.setItem(KEY, JSON.stringify(laporan));
-  }, [laporan]);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextUser = session?.user ?? null;
+      const nextUserId = nextUser?.id ?? null;
+      const userChanged = currentUserId.current !== nextUserId;
+      currentUserId.current = nextUserId;
 
-  const tambah = ({ jenis, nama, lokasi, waktu }) => {
-    const baru = {
-      id: Date.now(),
-      jenis,
-      nama,
-      info: `${lokasi} · ${waktu}`,
-      status: jenis === "hilang" ? "Mencari temuan yang cocok" : "Mencari pemilik yang cocok",
-      tone: "amber",
+      setUser(nextUser);
+      setAuthLoading(false);
+
+      if (userChanged) {
+        setLoading(Boolean(nextUser));
+        setError("");
+        if (!nextUser) setLaporan([]);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+
+    let active = true;
+    supabase
+      .from("reports")
+      .select("id, jenis, nama_barang, lokasi, waktu_kejadian, status")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .then(({ data, error: queryError }) => {
+        if (!active) return;
+
+        if (queryError) {
+          setError(`Gagal memuat laporan: ${queryError.message}`);
+          setLaporan([]);
+        } else {
+          setError("");
+          setLaporan((data ?? []).map(mapLaporan));
+        }
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
     };
-    setLaporan((prev) => [baru, ...prev]);
+  }, [userId]);
+
+  const cariKecocokan = async (reportId) => {
+    if (!user) throw new Error("Silakan masuk terlebih dahulu untuk mencari kecocokan.");
+
+    const { data, error: matchError } = await supabase.rpc("find_similar_reports", {
+      p_report_id: reportId,
+    });
+
+    if (matchError) throw matchError;
+    return data ?? [];
   };
 
-  return <LaporanContext.Provider value={{ laporan, tambah }}>{children}</LaporanContext.Provider>;
+  const tambah = async ({ jenis, kategori, nama, lokasi, waktu, ciri }) => {
+    if (!user) throw new Error("Silakan masuk terlebih dahulu untuk membuat laporan.");
+
+    const { data, error: insertError } = await supabase
+      .from("reports")
+      .insert({
+        user_id: user.id,
+        jenis,
+        kategori,
+        nama_barang: nama.trim(),
+        lokasi: lokasi.trim(),
+        waktu_kejadian: waktu,
+        ciri_rahasia: ciri.trim(),
+      })
+      .select("id, jenis, nama_barang, lokasi, waktu_kejadian, status")
+      .single();
+
+    if (insertError) throw insertError;
+
+    const laporanBaru = mapLaporan(data);
+    setLaporan((current) => [laporanBaru, ...current]);
+    return laporanBaru;
+  };
+
+  return (
+    <LaporanContext.Provider value={{ laporan, tambah, cariKecocokan, user, authLoading, loading, error }}>
+      {children}
+    </LaporanContext.Provider>
+  );
 }

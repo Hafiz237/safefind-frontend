@@ -1,145 +1,289 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { ArrowLeft, ShieldCheck, Send, CheckCircle2 } from "lucide-react";
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, CheckCircle2, Send, ShieldCheck } from "lucide-react";
+import { supabase } from "../lib/supabase";
+import { useLaporan } from "../context/laporanContext";
 
-const awal = [
-  { id: 1, dari: "lawan", teks: "Halo, saya menemukan dompet hitam di Gedung Fakultas. Ciri-cirinya sesuai dengan laporan Anda.", jam: "09.52" },
-  { id: 2, dari: "saya", teks: "Terima kasih banyak! Kapan dan di mana kita bisa bertemu?", jam: "09.54" },
-  { id: 3, dari: "lawan", teks: "Bagaimana jika di lobi gedung pukul 13.00? Tempat ramai dan ada petugas keamanan.", jam: "09.56" },
-];
-
-const jamSekarang = () =>
-  new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".");
+const jamPesan = (value) =>
+  new Date(value).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".");
 
 export default function Obrolan() {
-  const [pesan, setPesan] = useState(awal);
+  const { matchId } = useParams();
+  const { user } = useLaporan();
+  const [match, setMatch] = useState(null);
+  const [pesan, setPesan] = useState([]);
   const [teks, setTeks] = useState("");
-  const [selesai, setSelesai] = useState(false);
+  const [error, setError] = useState("");
+  const [pageLoading, setPageLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [konfirmasi, setKonfirmasi] = useState(false);
   const bawah = useRef(null);
+
+  useEffect(() => {
+    if (!user?.id || !matchId) return undefined;
+
+    let active = true;
+    let channel;
+
+    const loadChat = async () => {
+      const { data: myMatches, error: matchError } = await supabase.rpc("get_my_matches");
+      if (!active) return;
+      if (matchError) {
+        setError(matchError.message);
+        setPageLoading(false);
+        return;
+      }
+
+      const selectedMatch = (myMatches ?? []).find((item) => item.id === matchId);
+      if (!selectedMatch) {
+        setError("Obrolan tidak ditemukan atau akun ini bukan pesertanya.");
+        setPageLoading(false);
+        return;
+      }
+
+      setMatch(selectedMatch);
+      if (selectedMatch.status !== "disetujui" && selectedMatch.status !== "selesai") {
+        setPageLoading(false);
+        return;
+      }
+
+      const { data: messages, error: messagesError } = await supabase
+        .from("messages")
+        .select("id, sender_id, body, created_at")
+        .eq("match_id", matchId)
+        .order("created_at", { ascending: true });
+
+      if (!active) return;
+      if (messagesError) {
+        setError(messagesError.message);
+        setPageLoading(false);
+        return;
+      }
+      setPesan(messages ?? []);
+
+      channel = supabase
+        .channel(`private-chat-${matchId}`)
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "messages", filter: `match_id=eq.${matchId}` },
+          (payload) => {
+            if (!active) return;
+            setPesan((current) =>
+              current.some((message) => message.id === payload.new.id)
+                ? current
+                : [...current, payload.new]
+            );
+          }
+        )
+        .subscribe();
+
+      setPageLoading(false);
+    };
+
+    loadChat();
+
+    return () => {
+      active = false;
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [matchId, user?.id]);
 
   useEffect(() => {
     bawah.current?.scrollIntoView({ behavior: "smooth" });
   }, [pesan]);
 
-  const kirim = (e) => {
-    e.preventDefault();
-    if (!teks.trim() || selesai) return;
-    setPesan([...pesan, { id: Date.now(), dari: "saya", teks: teks.trim(), jam: jamSekarang() }]);
-    setTeks("");
+  const kirim = async (event) => {
+    event.preventDefault();
+    const body = teks.trim();
+    if (!body || !user || match?.status !== "disetujui" || sending) return;
+
+    setError("");
+    setSending(true);
+    const { data, error: sendError } = await supabase
+      .from("messages")
+      .insert({ match_id: matchId, sender_id: user.id, body })
+      .select("id, sender_id, body, created_at")
+      .single();
+
+    if (sendError) {
+      setError(sendError.message);
+    } else {
+      setPesan((current) => current.some((message) => message.id === data.id) ? current : [...current, data]);
+      setTeks("");
+    }
+    setSending(false);
   };
 
+  const tandaiSelesai = async () => {
+    setError("");
+    setClosing(true);
+    const { error: closeError } = await supabase.rpc("complete_match", { p_match_id: matchId });
+
+    if (closeError) {
+      setError(closeError.message);
+    } else {
+      setMatch((current) => ({ ...current, status: "selesai" }));
+      setKonfirmasi(false);
+    }
+    setClosing(false);
+  };
+
+  if (pageLoading) {
+    return <main className="mx-auto max-w-5xl px-6 py-10 text-center text-muted">Memuat obrolan...</main>;
+  }
+
+  if (error && !match) {
+    return (
+      <main className="mx-auto max-w-3xl px-6 py-10">
+        <Link to="/beranda" className="mb-5 inline-flex items-center gap-2 text-sm text-muted hover:text-brand">
+          <ArrowLeft size={16} /> Kembali
+        </Link>
+        <p className="rounded-xl bg-[#fbdcdc] p-4 text-sm text-[#a32a2a]">{error}</p>
+      </main>
+    );
+  }
+
+  if (match?.status === "menunggu") {
+    return (
+      <main className="mx-auto max-w-3xl px-6 py-10">
+        <Link to="/beranda" className="mb-5 inline-flex items-center gap-2 text-sm text-muted hover:text-brand">
+          <ArrowLeft size={16} /> Kembali
+        </Link>
+        <p className="rounded-2xl border border-line bg-white p-8 text-center text-muted">
+          Permintaan obrolan masih menunggu persetujuan pemilik laporan lainnya.
+        </p>
+      </main>
+    );
+  }
+
+  if (match?.status === "ditolak") {
+    return (
+      <main className="mx-auto max-w-3xl px-6 py-10">
+        <Link to="/beranda" className="mb-5 inline-flex items-center gap-2 text-sm text-muted hover:text-brand">
+          <ArrowLeft size={16} /> Kembali
+        </Link>
+        <p className="rounded-2xl border border-line bg-white p-8 text-center text-muted">
+          Permintaan obrolan ini ditolak. Kamu tidak dapat mengirim pesan pada kecocokan ini.
+        </p>
+      </main>
+    );
+  }
+
+  const chatSelesai = match?.status === "selesai";
+  const pihakLain = match?.my_report_jenis === "hilang" ? "Pihak penemu" : "Pihak pemilik";
+
   return (
-    <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
-      <Link
-        to="/beranda"
-        className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted hover:text-brand sm:mb-5 sm:gap-2 sm:text-sm"
-      >
-        <ArrowLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Kembali
+    <main className="mx-auto max-w-5xl px-6 py-8">
+      <Link to="/beranda" className="mb-5 inline-flex items-center gap-2 text-sm text-muted hover:text-brand">
+        <ArrowLeft size={16} /> Kembali
       </Link>
 
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[1fr_300px]">
-        <section className="flex h-[72dvh] min-h-[440px] max-h-[600px] flex-col overflow-hidden rounded-2xl border border-line bg-white sm:h-[600px]">
-          <div className="flex items-center gap-3 border-b border-line px-4 py-3 sm:gap-4 sm:px-6 sm:py-4">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft text-sm font-bold text-brand sm:h-11 sm:w-11 sm:text-base">
-              P
+      {error && <p className="mb-4 rounded-xl bg-[#fbdcdc] p-4 text-sm text-[#a32a2a]">{error}</p>}
+
+      <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
+        <section className="flex h-[600px] flex-col overflow-hidden rounded-2xl border border-line bg-white">
+          <div className="flex items-center gap-4 border-b border-line px-6 py-4">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-soft font-bold text-brand">
+              {pihakLain[0]}
             </div>
-            <div className="min-w-0">
-              <p className="truncate text-base font-bold sm:text-lg">Pihak Penemu</p>
-              <p className="truncate text-xs text-muted sm:text-sm">Identitas pribadi tidak ditampilkan</p>
+            <div>
+              <p className="text-lg font-bold">{pihakLain}</p>
+              <p className="text-sm text-muted">Identitas pribadi tidak ditampilkan</p>
             </div>
           </div>
 
-          <div className="flex flex-1 flex-col gap-3 overflow-y-auto bg-surface p-3.5 sm:gap-3.5 sm:p-5">
-            <span className="self-center rounded-2xl bg-brand-soft px-3.5 py-1.5 text-center text-xs font-semibold text-brand sm:rounded-full sm:px-4 sm:text-[13px]">
-              Kecocokan tervalidasi. Obrolan hanya terbuka untuk Anda dan pihak yang cocok
+          <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto bg-surface p-5">
+            <span className="self-center rounded-full bg-brand-soft px-4 py-1.5 text-center text-[13px] font-semibold text-brand">
+              Obrolan privat hanya untuk kedua pemilik laporan yang disetujui
             </span>
 
-            {pesan.map((p) => (
-              <div
-                key={p.id}
-                className={`flex max-w-[85%] flex-col gap-1 rounded-2xl border px-3.5 py-2.5 sm:max-w-[78%] sm:gap-1.5 sm:rounded-[18px] sm:px-[18px] sm:py-3.5 ${
-                  p.dari === "saya"
-                    ? "self-end border-brand bg-brand text-white"
-                    : "self-start border-line bg-white"
-                }`}
-              >
-                <p className="text-sm leading-relaxed sm:text-base">{p.teks}</p>
-                <span className={`text-[11px] sm:text-xs ${p.dari === "saya" ? "text-[#cfe5df]" : "text-muted"}`}>
-                  {p.jam}
-                </span>
-              </div>
-            ))}
+            {pesan.map((message) => {
+              const milikSaya = message.sender_id === user?.id;
+              return (
+                <div
+                  key={message.id}
+                  className={`flex max-w-[78%] flex-col gap-1.5 rounded-[18px] border px-[18px] py-3.5 ${
+                    milikSaya ? "self-end border-brand bg-brand text-white" : "self-start border-line bg-white"
+                  }`}
+                >
+                  <p className="leading-relaxed">{message.body}</p>
+                  <span className={`text-xs ${milikSaya ? "text-[#cfe5df]" : "text-muted"}`}>
+                    {jamPesan(message.created_at)}
+                  </span>
+                </div>
+              );
+            })}
 
-            {selesai && (
-              <span className="flex items-center gap-1.5 self-center rounded-full bg-brand-soft px-3.5 py-1.5 text-center text-xs font-semibold text-brand sm:gap-2 sm:px-4 sm:text-[13px]">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Serah terima selesai. Obrolan ditutup.
+            {chatSelesai && (
+              <span className="flex items-center gap-2 self-center rounded-full bg-brand-soft px-4 py-1.5 text-[13px] font-semibold text-brand">
+                <CheckCircle2 size={14} /> Serah terima selesai. Obrolan ditutup.
               </span>
             )}
             <div ref={bawah} />
           </div>
 
-          <form onSubmit={kirim} className="flex gap-2 border-t border-line bg-white p-3 sm:gap-3 sm:p-4">
+          <form onSubmit={kirim} className="flex gap-3 border-t border-line bg-white p-4">
             <input
               value={teks}
-              onChange={(e) => setTeks(e.target.value)}
-              disabled={selesai}
-              placeholder={selesai ? "Obrolan sudah ditutup" : "Tulis pesan"}
-              className="min-w-0 flex-1 rounded-xl border border-line px-3.5 py-2.5 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand-soft disabled:bg-surface sm:rounded-[14px] sm:px-4 sm:py-3 sm:text-base"
+              onChange={(event) => setTeks(event.target.value)}
+              disabled={chatSelesai || sending}
+              maxLength={5000}
+              placeholder={chatSelesai ? "Obrolan sudah ditutup" : "Tulis pesan"}
+              className="flex-1 rounded-[14px] border border-line px-4 py-3 outline-none transition focus:border-brand focus:ring-2 focus:ring-brand-soft disabled:bg-surface"
             />
             <button
               type="submit"
-              disabled={selesai}
-              aria-label="Kirim pesan"
-              className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-40 sm:px-6 sm:py-3 sm:text-base"
+              disabled={chatSelesai || sending || !teks.trim()}
+              className="flex items-center gap-2 rounded-xl bg-brand px-6 font-bold text-white hover:opacity-90 disabled:opacity-40"
             >
-              <Send className="h-4 w-4" />
-              <span className="hidden sm:inline">Kirim</span>
+              <Send size={16} /> {sending ? "Mengirim..." : "Kirim"}
             </button>
           </form>
         </section>
 
-        <aside className="flex h-fit flex-col gap-3.5 rounded-2xl border border-line bg-white p-4 sm:gap-4 sm:p-6">
-          <div className="flex items-center gap-2 text-lg font-bold text-brand sm:text-xl">
-            <ShieldCheck className="h-5 w-5 shrink-0" fill="currentColor" /> Detail laporan
+        <aside className="flex h-fit flex-col gap-4 rounded-2xl border border-line bg-white p-6">
+          <div className="flex items-center gap-2 text-xl font-bold text-brand">
+            <ShieldCheck size={20} fill="currentColor" /> Detail laporan
           </div>
 
-          <dl className="flex flex-col gap-2 text-sm sm:gap-2.5 sm:text-base">
+          <dl className="flex flex-col gap-2.5">
             {[
-              ["Barang", "Dompet hitam"],
-              ["Lokasi", "Gedung Fakultas"],
-              ["Waktu", "Hari ini"],
-            ].map(([k, v]) => (
-              <div key={k} className="flex gap-4 sm:gap-6">
-                <dt className="w-16 shrink-0 text-muted">{k}</dt>
-                <dd className="font-bold">{v}</dd>
+              ["Barang", match?.other_report_nama],
+              ["Jenis", match?.other_report_jenis === "temuan" ? "Temuan" : "Kehilangan"],
+              ["Lokasi", match?.other_report_lokasi],
+              ["Waktu", match?.other_report_waktu],
+            ].map(([label, value]) => (
+              <div key={label} className="flex gap-4">
+                <dt className="w-16 shrink-0 text-muted">{label}</dt>
+                <dd className="font-bold">{value}</dd>
               </div>
             ))}
           </dl>
 
-          <p className="rounded-xl bg-[#fcf0dc] px-3.5 py-3 text-xs leading-relaxed text-[#6b4208] sm:rounded-[14px] sm:px-4 sm:py-3.5 sm:text-[15px]">
-            Pilih titik temu di tempat ramai. Nomor telepon tidak perlu dibagikan sampai serah terima selesai.
+          <p className="rounded-[14px] bg-[#fcf0dc] px-4 py-3.5 text-[15px] leading-relaxed text-[#6b4208]">
+            Pilih titik temu di tempat ramai. Hindari membagikan data pribadi di obrolan.
           </p>
 
-          {selesai ? (
-            <p className="rounded-xl bg-brand-soft py-3 text-center text-sm font-bold text-brand sm:py-3.5 sm:text-base">
-              Serah terima selesai
-            </p>
+          {chatSelesai ? (
+            <p className="rounded-xl bg-brand-soft py-3.5 text-center font-bold text-brand">Serah terima selesai</p>
           ) : konfirmasi ? (
-            <div className="flex flex-col gap-2.5 sm:gap-3">
-              <p className="text-xs text-muted sm:text-sm">
-                Yakin barang sudah diserahterimakan? Obrolan akan ditutup.
-              </p>
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-muted">Tandai serah terima selesai? Obrolan akan menjadi read-only.</p>
               <div className="flex gap-2">
                 <button
-                  onClick={() => setSelesai(true)}
-                  className="flex-1 rounded-xl bg-brand py-2.5 text-xs font-bold text-white transition-opacity hover:opacity-90 sm:py-3 sm:text-sm"
+                  type="button"
+                  onClick={tandaiSelesai}
+                  disabled={closing}
+                  className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-white disabled:opacity-60"
                 >
-                  Ya, selesai
+                  {closing ? "Memproses..." : "Ya, selesai"}
                 </button>
                 <button
+                  type="button"
                   onClick={() => setKonfirmasi(false)}
-                  className="flex-1 rounded-xl border-[1.5px] border-brand py-2.5 text-xs font-bold text-brand hover:bg-brand-soft sm:py-3 sm:text-sm"
+                  disabled={closing}
+                  className="flex-1 rounded-xl border-[1.5px] border-brand py-3 text-sm font-bold text-brand hover:bg-brand-soft"
                 >
                   Batal
                 </button>
@@ -147,8 +291,9 @@ export default function Obrolan() {
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => setKonfirmasi(true)}
-              className="rounded-xl bg-brand py-3 text-sm font-bold text-white transition-opacity hover:opacity-90 sm:py-3.5 sm:text-base"
+              className="rounded-xl bg-brand py-3.5 font-bold text-white hover:opacity-90"
             >
               Tandai Serah Terima Selesai
             </button>

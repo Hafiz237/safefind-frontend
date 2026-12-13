@@ -1,0 +1,4 @@
+project_id = "safefind"
+
+[functions.create-match]
+verify_jwt = true

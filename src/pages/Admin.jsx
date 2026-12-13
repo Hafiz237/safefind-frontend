@@ -1,168 +1,303 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import { ShieldCheck, LogOut } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { LogOut, Plus, Save, ShieldCheck, Trash2, X } from "lucide-react";
+import { supabase } from "../lib/supabase";
 
-const flaggedAwal = [
-  { id: 1, nama: "Dompet hitam", info: "Gedung Fakultas · Hari ini", alasan: "Ada nomor telepon di kolom ciri", aksi: "hapus" },
-  { id: 2, nama: "Ponsel", info: "Perpustakaan · Kemarin", alasan: "Dilaporkan sebagai klaim ganda", aksi: "hapus" },
-  { id: 3, nama: "Kunci motor", info: "Area parkir · 2 hari lalu", alasan: "Belum diklaim lebih dari 14 hari", aksi: "pos" },
-];
-
-const penggunaAwal = [
-  { id: 1, nama: "Rina Anggraini", email: "rina@mhs.kampus.ac.id" },
-  { id: 2, nama: "Bagas Pratama", email: "bagas@mhs.kampus.ac.id" },
-];
-
-const outBtn = "flex-1 sm:flex-none rounded-full border-[1.5px] px-3.5 py-2 text-xs sm:px-4 sm:text-sm font-bold transition text-center";
-
-function Inisial({ nama }) {
-  return (
-    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft text-sm font-bold text-brand sm:h-11 sm:w-11 sm:text-base">
-      {nama[0]}
-    </div>
-  );
-}
+const inputClass =
+  "w-full rounded-[14px] border border-line bg-white px-4 py-3 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand-soft";
+const categories = ["Dompet", "Ponsel", "Kunci", "Tas", "Kartu identitas", "Elektronik", "Lainnya"];
+const statuses = ["aktif", "cocok", "selesai", "ditutup"];
+const initialForm = {
+  user_id: "",
+  jenis: "hilang",
+  kategori: categories[0],
+  nama_barang: "",
+  lokasi: "",
+  waktu_kejadian: "Hari ini",
+  ciri_rahasia: "",
+  status: "aktif",
+};
 
 export default function Admin() {
-  const [flagged, setFlagged] = useState(flaggedAwal);
-  const [pengguna, setPengguna] = useState(penggunaAwal);
+  const navigate = useNavigate();
+  const [reports, setReports] = useState([]);
+  const [profiles, setProfiles] = useState([]);
+  const [form, setForm] = useState(initialForm);
+  const [editingId, setEditingId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  const hapusFlag = (id) => setFlagged(flagged.filter((f) => f.id !== id));
-  const hapusUser = (id) => setPengguna(pengguna.filter((u) => u.id !== id));
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([
+      supabase
+        .from("reports")
+        .select("id, user_id, jenis, kategori, nama_barang, lokasi, waktu_kejadian, ciri_rahasia, status, created_at")
+        .order("created_at", { ascending: false }),
+      supabase.from("profiles").select("id, full_name").order("full_name"),
+    ]).then(([reportsResult, profilesResult]) => {
+      if (!active) return;
+      if (reportsResult.error) setError(reportsResult.error.message);
+      else setReports(reportsResult.data ?? []);
+      if (profilesResult.error) setError(profilesResult.error.message);
+      else setProfiles(profilesResult.data ?? []);
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const stats = [
-    { angka: 128, label: "Laporan aktif" },
-    { angka: 34, label: "Cocok minggu ini" },
-    { angka: pengguna.length, label: "Menunggu verifikasi" },
-    { angka: flagged.length, label: "Laporan ditandai" },
+    { label: "Total laporan", value: reports.length },
+    { label: "Laporan aktif", value: reports.filter((report) => report.status === "aktif").length },
+    { label: "Kecocokan", value: reports.filter((report) => report.status === "cocok").length },
+    { label: "Selesai", value: reports.filter((report) => report.status === "selesai").length },
   ];
+
+  const updateForm = (key) => (event) => {
+    setForm((current) => ({ ...current, [key]: event.target.value }));
+  };
+
+  const resetForm = () => {
+    setForm(initialForm);
+    setEditingId(null);
+  };
+
+  const editReport = (report) => {
+    setForm({
+      user_id: report.user_id,
+      jenis: report.jenis,
+      kategori: report.kategori,
+      nama_barang: report.nama_barang,
+      lokasi: report.lokasi,
+      waktu_kejadian: report.waktu_kejadian,
+      ciri_rahasia: report.ciri_rahasia,
+      status: report.status,
+    });
+    setEditingId(report.id);
+    setNotice("");
+    setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const saveReport = async (event) => {
+    event.preventDefault();
+    if (!form.user_id) return setError("Pilih pemilik laporan terlebih dahulu.");
+    if (!form.nama_barang.trim() || !form.lokasi.trim() || !form.ciri_rahasia.trim()) {
+      return setError("Nama barang, lokasi, dan ciri rahasia wajib diisi.");
+    }
+
+    setSaving(true);
+    setError("");
+    setNotice("");
+    const payload = {
+      ...form,
+      nama_barang: form.nama_barang.trim(),
+      lokasi: form.lokasi.trim(),
+      ciri_rahasia: form.ciri_rahasia.trim(),
+    };
+
+    const result = editingId
+      ? await supabase.from("reports").update(payload).eq("id", editingId).select().single()
+      : await supabase.from("reports").insert(payload).select().single();
+
+    if (result.error) {
+      setError(result.error.message);
+    } else {
+      if (editingId) {
+        setReports((current) => current.map((report) => report.id === editingId ? result.data : report));
+        setNotice("Laporan berhasil diperbarui.");
+      } else {
+        setReports((current) => [result.data, ...current]);
+        setNotice("Laporan berhasil dibuat.");
+      }
+      resetForm();
+    }
+    setSaving(false);
+  };
+
+  const deleteReport = async (report) => {
+    if (!window.confirm(`Hapus laporan “${report.nama_barang}” secara permanen?`)) return;
+
+    setError("");
+    setNotice("");
+    const { error: deleteError } = await supabase.from("reports").delete().eq("id", report.id);
+    if (deleteError) {
+      setError(deleteError.message);
+      return;
+    }
+
+    setReports((current) => current.filter((item) => item.id !== report.id));
+    if (editingId === report.id) resetForm();
+    setNotice("Laporan berhasil dihapus.");
+  };
+
+  const logout = async () => {
+    const { error: logoutError } = await supabase.auth.signOut();
+    if (logoutError) {
+      setError(logoutError.message);
+      return;
+    }
+    navigate("/", { replace: true });
+  };
+
+  const profileName = (userId) => profiles.find((profile) => profile.id === userId)?.full_name || userId;
 
   return (
     <>
       <header className="border-b border-line">
-        <div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-4 sm:h-[72px] sm:px-6">
-          <div className="flex items-center gap-2 text-lg font-bold text-brand sm:gap-2.5 sm:text-[22px]">
-            <ShieldCheck className="h-5 w-5 sm:h-6 sm:w-6" fill="currentColor" />
+        <div className="mx-auto flex h-[72px] max-w-5xl items-center justify-between px-6">
+          <div className="flex items-center gap-2.5 text-[22px] font-bold text-brand">
+            <ShieldCheck size={24} fill="currentColor" />
             SafeFind
-            <span className="ml-1 rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-semibold sm:ml-2 sm:px-3 sm:py-1 sm:text-xs">
-              Admin
-            </span>
+            <span className="ml-2 rounded-full bg-brand-soft px-3 py-1 text-xs font-semibold">Admin</span>
           </div>
-          <Link
-            to="/"
-            className="flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-brand sm:gap-2 sm:text-sm"
-          >
-            <LogOut className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Keluar
-          </Link>
+          <button onClick={logout} className="flex items-center gap-2 text-sm font-semibold text-muted hover:text-brand">
+            <LogOut size={16} /> Keluar
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
-        <h1 className="text-2xl font-extrabold tracking-tight sm:text-4xl">Panel admin</h1>
-        <p className="mt-1.5 text-sm text-muted sm:mt-2 sm:text-base">
-          Pantau laporan, verifikasi pengguna, dan tangani laporan yang ditandai.
-        </p>
+      <main className="mx-auto max-w-5xl px-6 py-12">
+        <h1 className="text-4xl font-extrabold tracking-tight">Panel admin</h1>
+        <p className="mt-2 text-muted">Kelola laporan. Akses ini dibatasi untuk akun dengan role admin.</p>
 
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:mt-8 sm:gap-4 lg:grid-cols-4">
-          {stats.map((s) => (
-            <div key={s.label} className="rounded-2xl border border-line bg-white p-4 sm:p-5">
-              <p className="text-2xl font-extrabold text-brand sm:text-4xl">{s.angka}</p>
-              <p className="mt-1 text-xs text-muted sm:text-sm">{s.label}</p>
+        <div className="mt-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {stats.map((stat) => (
+            <div key={stat.label} className="rounded-2xl border border-line bg-white p-5">
+              <p className="text-4xl font-extrabold text-brand">{stat.value}</p>
+              <p className="mt-1 text-sm text-muted">{stat.label}</p>
             </div>
           ))}
         </div>
 
-        <h2 className="mb-3 mt-10 text-xl font-extrabold tracking-tight sm:mb-4 sm:mt-12 sm:text-2xl">
-          Laporan ditandai
-        </h2>
-        {flagged.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-line bg-white p-6 text-center text-sm text-muted sm:p-8 sm:text-base">
-            Tidak ada laporan yang perlu ditangani.
-          </p>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {flagged.map((f) => (
-              <div
-                key={f.id}
-                className="flex flex-col gap-3.5 rounded-2xl border border-line bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:p-5"
-              >
-                <div className="flex items-start gap-3 sm:items-center sm:gap-4">
-                  <Inisial nama={f.nama} />
-                  <div className="min-w-0 flex-1 flex-col items-start gap-1 sm:gap-1.5 flex">
-                    <h3 className="text-base font-bold sm:text-lg">{f.nama}</h3>
-                    <p className="text-xs text-muted sm:text-sm">{f.info}</p>
-                    <span className="mt-0.5 rounded-full bg-[#fbdcdc] px-2.5 py-0.5 text-xs font-semibold text-[#a32a2a] sm:mt-0 sm:px-3 sm:py-1 sm:text-[13px]">
-                      {f.alasan}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex w-full gap-2 sm:w-auto sm:shrink-0 sm:gap-2.5">
-                  <button className={`${outBtn} border-brand bg-brand text-white hover:opacity-90`}>
-                    Tinjau
-                  </button>
-                  {f.aksi === "hapus" ? (
-                    <button
-                      onClick={() => hapusFlag(f.id)}
-                      className={`${outBtn} border-[#f0b9b9] text-[#a32a2a] hover:bg-[#fbdcdc]`}
-                    >
-                      Hapus
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => hapusFlag(f.id)}
-                      className={`${outBtn} border-brand text-brand hover:bg-brand-soft`}
-                    >
-                      Serahkan ke pos
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+        <section className="mt-10 rounded-2xl border border-line bg-white p-6">
+          <div className="mb-5 flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-extrabold">{editingId ? "Edit laporan" : "Tambah laporan"}</h2>
+              <p className="mt-1 text-sm text-muted">Ciri rahasia hanya dapat diakses pemilik dan admin.</p>
+            </div>
+            {editingId ? (
+              <button type="button" onClick={resetForm} className="flex items-center gap-2 text-sm font-semibold text-muted">
+                <X size={16} /> Batal edit
+              </button>
+            ) : (
+              <Plus size={20} className="text-brand" />
+            )}
           </div>
-        )}
 
-        <h2 className="mb-3 mt-10 text-xl font-extrabold tracking-tight sm:mb-4 sm:mt-12 sm:text-2xl">
-          Pengguna menunggu verifikasi
-        </h2>
-        {pengguna.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-line bg-white p-6 text-center text-sm text-muted sm:p-8 sm:text-base">
-            Semua pengguna sudah diverifikasi.
-          </p>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {pengguna.map((u) => (
-              <div
-                key={u.id}
-                className="flex flex-col gap-3.5 rounded-2xl border border-line bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:p-5"
+          <form onSubmit={saveReport} className="grid gap-4 sm:grid-cols-2">
+            <label className="flex flex-col gap-2 text-sm font-semibold">
+              Pemilik laporan
+              <select value={form.user_id} onChange={updateForm("user_id")} className={inputClass} required>
+                <option value="">Pilih pengguna</option>
+                {profiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {profile.full_name || "Tanpa nama"} · {profile.id.slice(0, 8)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-semibold">
+              Jenis laporan
+              <select value={form.jenis} onChange={updateForm("jenis")} className={inputClass}>
+                <option value="hilang">Kehilangan</option>
+                <option value="temuan">Temuan</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-semibold">
+              Kategori
+              <select value={form.kategori} onChange={updateForm("kategori")} className={inputClass}>
+                {categories.map((category) => <option key={category}>{category}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-semibold">
+              Nama barang
+              <input value={form.nama_barang} onChange={updateForm("nama_barang")} className={inputClass} required />
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-semibold">
+              Lokasi
+              <input value={form.lokasi} onChange={updateForm("lokasi")} className={inputClass} required />
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-semibold">
+              Waktu kejadian
+              <input value={form.waktu_kejadian} onChange={updateForm("waktu_kejadian")} className={inputClass} required />
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-semibold sm:col-span-2">
+              Ciri rahasia
+              <textarea value={form.ciri_rahasia} onChange={updateForm("ciri_rahasia")} className={inputClass} rows={3} required />
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-semibold">
+              Status
+              <select value={form.status} onChange={updateForm("status")} className={inputClass}>
+                {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+              </select>
+            </label>
+            <div className="flex items-end gap-3">
+              <button
+                type="submit"
+                disabled={saving || loading}
+                className="flex items-center gap-2 rounded-xl bg-brand px-5 py-3 font-bold text-white disabled:opacity-60"
               >
-                <div className="flex items-start gap-3 sm:items-center sm:gap-4">
-                  <Inisial nama={u.nama} />
-                  <div className="min-w-0 flex-1 flex-col items-start gap-1 sm:gap-1.5 flex">
-                    <h3 className="text-base font-bold sm:text-lg">{u.nama}</h3>
-                    <p className="break-all text-xs text-muted sm:text-sm">{u.email}</p>
-                    <span className="mt-0.5 rounded-full bg-[#fdebd3] px-2.5 py-0.5 text-xs font-semibold text-[#7a4a05] sm:mt-0 sm:px-3 sm:py-1 sm:text-[13px]">
-                      Menunggu verifikasi email kampus
-                    </span>
+                <Save size={16} /> {saving ? "Menyimpan..." : editingId ? "Simpan perubahan" : "Buat laporan"}
+              </button>
+              {editingId && <span className="text-xs text-muted">ID: {editingId.slice(0, 8)}</span>}
+            </div>
+          </form>
+
+          {error && <p className="mt-4 rounded-xl bg-[#fbdcdc] p-4 text-sm text-[#a32a2a]">{error}</p>}
+          {notice && <p className="mt-4 rounded-xl bg-brand-soft p-4 text-sm text-brand">{notice}</p>}
+        </section>
+
+        <section className="mt-12">
+          <h2 className="mb-4 text-2xl font-extrabold">Semua laporan</h2>
+          {loading ? (
+            <p className="rounded-2xl border border-dashed border-line bg-white p-8 text-center text-muted">Memuat laporan...</p>
+          ) : reports.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-line bg-white p-8 text-center text-muted">Belum ada laporan.</p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {reports.map((report) => (
+                <article key={report.id} className="flex flex-col gap-4 rounded-2xl border border-line bg-white p-5 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-brand-soft px-3 py-1 text-xs font-semibold text-brand">
+                        {report.jenis === "hilang" ? "Kehilangan" : "Temuan"}
+                      </span>
+                      <span className="rounded-full bg-surface px-3 py-1 text-xs font-semibold text-muted">{report.status}</span>
+                      <span className="text-xs text-muted">{report.kategori}</span>
+                    </div>
+                    <h3 className="mt-2 text-lg font-bold">{report.nama_barang}</h3>
+                    <p className="text-sm text-muted">
+                      {report.lokasi} · {report.waktu_kejadian} · Pemilik: {profileName(report.user_id)}
+                    </p>
                   </div>
-                </div>
-                <div className="flex w-full gap-2 sm:w-auto sm:shrink-0 sm:gap-2.5">
-                  <button
-                    onClick={() => hapusUser(u.id)}
-                    className={`${outBtn} border-brand bg-brand text-white hover:opacity-90`}
-                  >
-                    Setujui
-                  </button>
-                  <button
-                    onClick={() => hapusUser(u.id)}
-                    className={`${outBtn} border-[#f0b9b9] text-[#a32a2a] hover:bg-[#fbdcdc]`}
-                  >
-                    Tolak
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => editReport(report)}
+                      className="rounded-xl border border-brand px-4 py-2 text-sm font-bold text-brand hover:bg-brand-soft"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteReport(report)}
+                      className="flex items-center gap-2 rounded-xl border border-[#f0b9b9] px-4 py-2 text-sm font-bold text-[#a32a2a] hover:bg-[#fbdcdc]"
+                    >
+                      <Trash2 size={15} /> Hapus
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
     </>
   );

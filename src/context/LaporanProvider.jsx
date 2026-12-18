@@ -16,6 +16,7 @@ function mapLaporan(row) {
     jenis: row.jenis,
     nama: row.nama_barang,
     info: `${row.lokasi} · ${row.waktu_kejadian}`,
+    statusRaw: row.status,
     status,
     tone: row.status === "cocok" || row.status === "selesai" ? "green" : "amber",
   };
@@ -112,8 +113,37 @@ export default function LaporanProvider({ children }) {
     return laporanBaru;
   };
 
+  // Tutup laporan lewat fungsi database agar permintaan obrolan yang menunggu ikut ditolak.
+  const tutup = async (reportId) => {
+    if (!user) throw new Error("Silakan masuk terlebih dahulu.");
+
+    const { error: closeError } = await supabase.rpc("close_report", { p_report_id: reportId });
+    if (closeError) throw closeError;
+
+    setLaporan((current) =>
+      current.map((item) =>
+        item.id === reportId ? { ...item, statusRaw: "ditutup", status: "Ditutup", tone: "amber" } : item
+      )
+    );
+  };
+
+  const hapus = async (reportId) => {
+    if (!user) throw new Error("Silakan masuk terlebih dahulu.");
+
+    const { error: deleteError } = await supabase
+      .from("reports")
+      .delete()
+      .eq("id", reportId)
+      .eq("user_id", user.id);
+    if (deleteError) throw deleteError;
+
+    setLaporan((current) => current.filter((item) => item.id !== reportId));
+  };
+
   return (
-    <LaporanContext.Provider value={{ laporan, tambah, cariKecocokan, user, authLoading, loading, error }}>
+    <LaporanContext.Provider
+      value={{ laporan, tambah, tutup, hapus, cariKecocokan, user, authLoading, loading, error }}
+    >
       {children}
     </LaporanContext.Provider>
   );

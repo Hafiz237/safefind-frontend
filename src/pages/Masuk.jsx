@@ -126,6 +126,12 @@ export default function Masuk({ mode }) {
               </div>
             </div>
 
+            {!isDaftar && (
+              <Link to="/lupa-sandi" className="-mt-2 self-end text-sm font-semibold text-brand hover:underline">
+                Lupa kata sandi?
+              </Link>
+            )}
+
             {error && (
               <p className="rounded-[14px] bg-[#fbdcdc] px-4 py-3 text-sm text-[#a32a2a]">{error}</p>
             )}

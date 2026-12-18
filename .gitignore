@@ -27,3 +27,7 @@ dist-ssr
 *.sw?
 
 .vercel
+
+# Supabase CLI (berisi tautan ke project, jangan di-commit)
+supabase/.temp
+supabase/.branches

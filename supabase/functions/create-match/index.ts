@@ -45,7 +45,7 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Invalid or expired session" }, 401);
   }
 
-  let payload: { lost_report_id?: unknown; found_report_id?: unknown };
+  let payload: { lost_report_id?: unknown; found_report_id?: unknown; proof_text?: unknown };
   try {
     payload = await request.json();
   } catch {
@@ -63,6 +63,15 @@ Deno.serve(async (request) => {
     lostReportId === foundReportId
   ) {
     return jsonResponse({ error: "Valid lost_report_id and found_report_id are required" }, 400);
+  }
+
+  // Bukti kepemilikan wajib: dibandingkan oleh pemilik laporan lain sebelum ia menyetujui obrolan.
+  const proofText = typeof payload.proof_text === "string" ? payload.proof_text.trim() : "";
+  if (proofText.length < 10 || proofText.length > 1000) {
+    return jsonResponse({ error: "Bukti harus diisi 10 sampai 1000 karakter" }, 400);
+  }
+  if (/\d{8,}/.test(proofText.replace(/[\s-]/g, ""))) {
+    return jsonResponse({ error: "Jangan menulis nomor telepon di bukti" }, 400);
   }
 
   // This key is used only inside the Edge Function, never in frontend code.
@@ -110,6 +119,7 @@ Deno.serve(async (request) => {
       lost_report_id: lostReportId,
       found_report_id: foundReportId,
       requested_by: userId,
+      proof_text: proofText,
       status: "menunggu",
     })
     .select("id, status, created_at")
